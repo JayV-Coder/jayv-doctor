@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from aid_api.core.auth import Claims
 from aid_api.core.db import translated_tx
-from aid_api.core.errors import ApiError
+from aid_api.core.errors import ApiError, export_blocked
 from aid_api.core.pagination import decode_cursor, encode_cursor
 from aid_api.executions.schemas import (
     EventDetail,
@@ -35,6 +35,7 @@ def not_found(what: str = "Execução") -> ApiError:
 ERRORS = {
     "P0002": lambda: not_found("Log bruto"),
     "42501": lambda: ApiError(403, "forbidden", "Seu Papel não permite esta ação."),
+    "DR113": export_blocked,
 }
 
 SUMMARY = (

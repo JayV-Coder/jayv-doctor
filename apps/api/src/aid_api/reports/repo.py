@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from aid_api.core.auth import Claims
 from aid_api.core.db import anonymous_tx, translated_tx
-from aid_api.core.errors import ApiError
+from aid_api.core.errors import ApiError, export_blocked
 from aid_api.core.tokens import token_hash
 from aid_api.reports.schemas import (
     ReportQueued,
@@ -124,6 +124,11 @@ class ReportRepository:
             )
             if row is None:
                 raise ApiError(404, "not_found", "Relatório não encontrado.")
+            # Pronto para baixar: a política de exportação decide (o Storage confere de novo).
+            if row["status"] == "ready" and not await connection.scalar(
+                text("select doctor.can_export('report')")
+            ):
+                raise export_blocked()
             shares = (await active_shares(connection, [target]))[target]
         fields = {k: v for k, v in row.items() if k != "storage_path"}
         summary = ReportSummary.model_validate({**fields, "shares": shares})
@@ -141,10 +146,14 @@ class ReportRepository:
                     {"r": target},
                 )
             ).first()
+            # Compartilhar é exportar: vale a mesma política do download.
+            allowed = await connection.scalar(text("select doctor.can_export('report')"))
         if row is None:
             raise ApiError(404, "not_found", "Relatório não encontrado.")
         if row.status != "ready":
             raise ERRORS["DR060"]()
+        if not allowed:
+            raise export_blocked()
         return str(row.storage_path)
 
     async def share(

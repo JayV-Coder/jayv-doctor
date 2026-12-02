@@ -3786,6 +3786,22 @@ export interface components {
     Policies: {
       /** Require Mfa */
       require_mfa: boolean;
+      /** Raw Log Download Roles */
+      raw_log_download_roles: ("owner" | "admin" | "analyst")[];
+      /** Report Download Roles */
+      report_download_roles: ("owner" | "admin" | "analyst" | "viewer")[];
+    };
+    /**
+     * PolicyChange
+     * @description O que mudar; o que não vier fica como está.
+     */
+    PolicyChange: {
+      /** Require Mfa */
+      require_mfa?: boolean | null;
+      /** Raw Log Download Roles */
+      raw_log_download_roles?: ("owner" | "admin" | "analyst")[] | null;
+      /** Report Download Roles */
+      report_download_roles?: ("owner" | "admin" | "analyst" | "viewer")[] | null;
     };
     /** Preferences */
     Preferences: {
@@ -9157,7 +9173,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["Policies"];
+        "application/json": components["schemas"]["PolicyChange"];
       };
     };
     responses: {

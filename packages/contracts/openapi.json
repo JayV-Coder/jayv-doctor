@@ -8871,7 +8871,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Policies"
+                "$ref": "#/components/schemas/PolicyChange"
               }
             }
           }
@@ -14024,12 +14024,78 @@
           "require_mfa": {
             "type": "boolean",
             "title": "Require Mfa"
+          },
+          "raw_log_download_roles": {
+            "items": {
+              "type": "string",
+              "enum": ["owner", "admin", "analyst"]
+            },
+            "type": "array",
+            "title": "Raw Log Download Roles"
+          },
+          "report_download_roles": {
+            "items": {
+              "type": "string",
+              "enum": ["owner", "admin", "analyst", "viewer"]
+            },
+            "type": "array",
+            "title": "Report Download Roles"
+          }
+        },
+        "type": "object",
+        "required": ["require_mfa", "raw_log_download_roles", "report_download_roles"],
+        "title": "Policies"
+      },
+      "PolicyChange": {
+        "properties": {
+          "require_mfa": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Mfa"
+          },
+          "raw_log_download_roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["owner", "admin", "analyst"]
+                },
+                "type": "array",
+                "maxItems": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Log Download Roles"
+          },
+          "report_download_roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["owner", "admin", "analyst", "viewer"]
+                },
+                "type": "array",
+                "maxItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Download Roles"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["require_mfa"],
-        "title": "Policies"
+        "title": "PolicyChange",
+        "description": "O que mudar; o que não vier fica como está."
       },
       "Preferences": {
         "properties": {

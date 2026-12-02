@@ -1,4 +1,5 @@
-"""Políticas avançadas da Organização (ticket #49): MFA obrigatório para todos os Papéis."""
+"""Políticas avançadas da Organização (ticket #49): MFA obrigatório para todos os Papéis e a
+política de exportação (quem baixa o Log bruto e o relatório)."""
 
 from typing import Annotated
 
@@ -8,7 +9,7 @@ from aid_api.core.auth import Claims, require_manager
 from aid_api.core.idempotency import Idempotent, IdempotentRoute
 from aid_api.core.rate_limit import rate_limit
 from aid_api.policies.repo import PolicyRepository, get_policy_repository
-from aid_api.policies.schemas import Policies
+from aid_api.policies.schemas import Policies, PolicyChange
 
 router = APIRouter(
     prefix="/api/v1",
@@ -27,6 +28,6 @@ async def get_policies(claims: Manager, repository: Repository) -> Policies:
 
 @router.put("/policies", response_model=Policies)
 async def update_policies(
-    policies: Policies, claims: Manager, repository: Repository, _: Idempotent
+    change: PolicyChange, claims: Manager, repository: Repository, _: Idempotent
 ) -> Policies:
-    return await repository.update(claims, policies)
+    return await repository.update(claims, change)

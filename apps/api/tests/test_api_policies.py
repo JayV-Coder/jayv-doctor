@@ -9,6 +9,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from aid_api.core.auth import Claims, get_claims
+from aid_api.core.storage import Storage, get_storage
 from aid_api.main import create_app
 from fastapi import FastAPI
 from sqlalchemy import text
@@ -80,12 +81,27 @@ def claims(user: str, tenant: str, role: str, aal: str = "aal2") -> Claims:
     return Claims(sub=user, email=None, aal=aal, tenant_id=tenant, tenant_role=role, raw=raw)
 
 
+DEFAULT_EXPORT = {
+    "raw_log_download_roles": ["owner", "admin", "analyst"],
+    "report_download_roles": ["owner", "admin", "analyst", "viewer"],
+}
+
+
+class FakeStorage(Storage):
+    async def sign_download(
+        self, token: str, path: str, seconds: int, bucket: str = "doctor-raw-logs"
+    ) -> str:
+        return f"https://storage.test/{bucket}/{path}"
+
+
 @pytest_asyncio.fixture
 async def app(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     from aid_api.core import db
 
     monkeypatch.setattr(db, "get_engine", lambda: engine)
-    return create_app()
+    created = create_app()
+    created.dependency_overrides[get_storage] = FakeStorage
+    return created
 
 
 async def call(
@@ -103,9 +119,12 @@ async def call(
 @pytest.mark.asyncio
 async def test_admin_com_mfa_liga_o_mfa_obrigatorio(app: FastAPI, org: dict[str, str]) -> None:
     admin = claims(org["admin"], org["tenant"], "admin")
-    assert (await call(app, admin, "GET", "/policies")).json() == {"require_mfa": False}
+    assert (await call(app, admin, "GET", "/policies")).json() == {
+        "require_mfa": False,
+        **DEFAULT_EXPORT,
+    }
     response = await call(app, admin, "PUT", "/policies", {"require_mfa": True})
-    assert (response.status_code, response.json()) == (200, {"require_mfa": True})
+    assert (response.status_code, response.json()) == (200, {"require_mfa": True, **DEFAULT_EXPORT})
     # A partir daí, sem o segundo fator, nada da Organização; o /me ainda responde e avisa.
     viewer = claims(org["viewer"], org["tenant"], "viewer", aal="aal1")
     refused = await call(app, viewer, "GET", "/integrations")
@@ -165,3 +184,95 @@ async def test_politica_rejeita_campo_desconhecido(app: FastAPI, org: dict[str, 
     admin = claims(org["admin"], org["tenant"], "admin")
     response = await call(app, admin, "PUT", "/policies", {"require_mfa": True, "tenant_id": "x"})
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_politica_de_exportacao_bloqueia_log_bruto_e_relatorio(
+    app: FastAPI, org: dict[str, str], engine: AsyncEngine
+) -> None:
+    """O Admin tira o Analyst do Log bruto e o Viewer do relatório: os downloads respondem 403
+    `export_blocked`; o Admin continua baixando."""
+    raw, incident, integration, report = (str(uuid4()) for _ in range(4))
+    analyst = str(uuid4())
+    async with engine.begin() as connection:
+        for sql in (
+            "insert into auth.users (id, instance_id, aud, role, email) values"
+            " (:an, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',"
+            " :ean)",
+            "insert into public.organization_members (org_id, user_id, role)"
+            " values (:t, :an, 'member')",
+            "insert into doctor.memberships (tenant_id, user_id, role) values (:t, :an, 'analyst')",
+            "insert into doctor.raw_log_objects (id, tenant_id, storage_path, sha256, size_bytes,"
+            " source, expires_at) values (:r, :t, :rp, repeat('a', 64), 10, 'api',"
+            " now() + interval '1 day')",
+            "insert into doctor.integrations (id, tenant_id, name, environment, source_system,"
+            " target_system) values (:i, :t, 'Pedidos', 'prd', 'sap', 'salesforce')",
+            "insert into doctor.incidents (id, tenant_id, integration_id, title, category,"
+            " severity, status, rule_code, rule_version, first_seen_at, last_seen_at,"
+            " execution_count)"
+            " values (:n, :t, :i, 'Token', 'AUTH', 'high', 'open', 'INT-001', '2026.10.1', now(),"
+            " now(), 1)",
+            "insert into doctor.reports (id, tenant_id, incident_id, format, processing_key,"
+            " status, storage_path, content_sha256) values (:p, :t, :n, 'pdf', :pk, 'ready',"
+            " :pp, repeat('b', 64))",
+        ):
+            await connection.execute(
+                text(sql),
+                {
+                    "t": org["tenant"],
+                    "an": analyst,
+                    "ean": f"an-{analyst[:8]}@politicas.test",
+                    "r": raw,
+                    "i": integration,
+                    "n": incident,
+                    "p": report,
+                    "pk": f"r-{report}",
+                    "rp": f"{org['tenant']}/raw/1.json",
+                    "pp": f"{org['tenant']}/reports/1.pdf",
+                },
+            )
+    try:
+        admin = claims(org["admin"], org["tenant"], "admin")
+        as_analyst = claims(analyst, org["tenant"], "analyst")
+        viewer = claims(org["viewer"], org["tenant"], "viewer")
+        assert (await call(app, as_analyst, "GET", f"/raw-logs/{raw}/download")).status_code == 200
+        assert (await call(app, viewer, "GET", f"/reports/{report}")).json()["download_url"]
+
+        response = await call(
+            app,
+            admin,
+            "PUT",
+            "/policies",
+            {
+                "raw_log_download_roles": ["owner", "admin"],
+                "report_download_roles": ["owner", "admin", "analyst"],
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["raw_log_download_roles"] == ["owner", "admin"]
+        assert response.json()["require_mfa"] is False
+
+        blocked = await call(app, as_analyst, "GET", f"/raw-logs/{raw}/download")
+        assert (blocked.status_code, blocked.json()["code"]) == (403, "export_blocked")
+        blocked = await call(app, viewer, "GET", f"/reports/{report}")
+        assert (blocked.status_code, blocked.json()["code"]) == (403, "export_blocked")
+        assert (await call(app, admin, "GET", f"/raw-logs/{raw}/download")).status_code == 200
+        assert (await call(app, as_analyst, "GET", f"/reports/{report}")).status_code == 200
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text("delete from doctor.tenants where id = :t"), {"t": org["tenant"]}
+            )
+            await connection.execute(text("delete from auth.users where id = :an"), {"an": analyst})
+
+
+@pytest.mark.asyncio
+async def test_politica_de_exportacao_sempre_com_o_owner(app: FastAPI, org: dict[str, str]) -> None:
+    admin = claims(org["admin"], org["tenant"], "admin")
+    for body in (
+        {"raw_log_download_roles": ["admin"]},
+        {"raw_log_download_roles": ["owner", "viewer"]},
+        {"report_download_roles": []},
+    ):
+        assert (await call(app, admin, "PUT", "/policies", body)).status_code == 422
+    assert (await call(app, admin, "PUT", "/policies", {})).status_code == 422

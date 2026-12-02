@@ -21,6 +21,13 @@ class ApiError(Exception):
         self.headers = headers
 
 
+def export_blocked() -> ApiError:
+    """A política de exportação da Organização (#49) tira o Papel de quem pediu do download."""
+    return ApiError(
+        403, "export_blocked", "A política da Organização não permite este download ao seu Papel."
+    )
+
+
 def problem(
     status: int, code: str, title: str, headers: dict[str, str] | None = None
 ) -> JSONResponse:
